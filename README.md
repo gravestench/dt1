@@ -87,6 +87,17 @@ The DT1 transcoder package offers the following features:
   within tiles.
 - Provides a default grayscale palette for rendering DT1 images.
 
+## Command-line tools
+
+```shell
+go install ./cmd/dt1-info
+dt1-info path/to/tiles.dt1
+```
+
+`dt1-info` validates and decodes a tileset, then writes tile dimensions, identities, directions, and block counts as JSON.
+
+`dt1-extract -output tiles FILE.dt1` renders every decodable tile as PNG. `dt1-find -type N -style N -sequence N FILE.dt1` searches tile identities; each filter is optional.
+
 <!-- CONTRIBUTING -->
 ## Contributing
 

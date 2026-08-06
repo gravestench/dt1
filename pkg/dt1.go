@@ -39,6 +39,8 @@ const (
 
 	// BlockFormatIsometric specifies the block format isometrically encoded
 	BlockFormatIsometric BlockDataFormat = 1
+	maxTiles                             = 1 << 16
+	maxBlocksPerTile                     = 1 << 16
 )
 
 func (d *DT1) decodeDT1Header(stream *bitstream.Reader) error {
@@ -65,6 +67,12 @@ func (d *DT1) decodeDT1Header(stream *bitstream.Reader) error {
 	tileDataStartAddress, err := stream.Next(dataAddressBytes).Bytes().AsInt32()
 	if err != nil {
 		return err
+	}
+	if numberOfTiles < 0 || numberOfTiles > maxTiles {
+		return fmt.Errorf("invalid tile count %d", numberOfTiles)
+	}
+	if tileDataStartAddress < 0 || int64(tileDataStartAddress) > int64(stream.Length()) {
+		return fmt.Errorf("invalid tile data offset %d", tileDataStartAddress)
 	}
 
 	stream.SetPosition(int(tileDataStartAddress))
@@ -159,6 +167,12 @@ func (d *DT1) decodeTilesStage1(stream *bitstream.Reader) error {
 		newTile.blockHeaderPointer, _ = stream.Next(tileBlockHeaderPointerBytes).Bytes().AsInt32()
 		newTile.blockHeaderSize, _ = stream.Next(tileBlockHeaderSizeBytes).Bytes().AsInt32()
 		numBlocks, _ := stream.Next(tileNumBlocksBytes).Bytes().AsInt32()
+		if newTile.blockHeaderPointer < 0 || int64(newTile.blockHeaderPointer) > int64(stream.Length()) {
+			return fmt.Errorf("tile %d has invalid block header offset %d", tileIdx, newTile.blockHeaderPointer)
+		}
+		if numBlocks < 0 || numBlocks > maxBlocksPerTile {
+			return fmt.Errorf("tile %d has invalid block count %d", tileIdx, numBlocks)
+		}
 		newTile.Blocks = make([]*Block, numBlocks)
 
 		err := stream.Next(unknownData4Bytes).Bytes().Error // skip, check error
@@ -216,6 +230,10 @@ func (t *Tile) decodeBlockHeaders(stream *bitstream.Reader) (err error) {
 		block.FileOffset, err = stream.Next(blockFileOffsetBytes).Bytes().AsInt32()
 		if err != nil {
 			return err
+		}
+		if block.Length < 0 || block.FileOffset < 0 ||
+			int64(t.blockHeaderPointer)+int64(block.FileOffset)+int64(block.Length) > int64(stream.Length()) {
+			return fmt.Errorf("block %d has invalid offset/length %d/%d", blockIdx, block.FileOffset, block.Length)
 		}
 	}
 
