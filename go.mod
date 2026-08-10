@@ -3,7 +3,7 @@ module github.com/gravestench/dt1
 go 1.19
 
 require (
-	github.com/gravestench/bitstream v0.0.0-20230929165245-6ff3168b856f
+	github.com/gravestench/bitstream v0.2.1-0.20260810095805-84da6c25acb5
 	github.com/stretchr/testify v1.8.4
 )
 

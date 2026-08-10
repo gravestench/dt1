@@ -10,18 +10,11 @@ import (
 
 // FromBytes loads a DT1 record
 func FromBytes(fileData []byte) (result *DT1, err error) {
-	result = &DT1{}
-	stream := bitstream.ReaderFromBytes(fileData...)
-
-	if err = result.decodeDT1Header(stream); err != nil {
+	file, err := OpenBytes(fileData)
+	if err != nil {
 		return nil, err
 	}
-
-	if err = result.decodeDT1Body(stream); err != nil {
-		return nil, err
-	}
-
-	return result, nil
+	return file.Decode()
 }
 
 // DT1 represents a DT1 file.
