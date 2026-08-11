@@ -137,6 +137,33 @@ func (f *File) TileMetadata(index int) (*Tile, error) {
 	return tile, nil
 }
 
+// TileBlockYBounds returns the vertical extent described by one tile's block
+// headers without reading any encoded pixel payload. Legacy map renderers use
+// minimum+80 as the placement adjustment for non-roof wall/object graphics.
+func (f *File) TileBlockYBounds(index int) (minimum, maximum int16, err error) {
+	if index < 0 || index >= len(f.tiles) {
+		return 0, 0, fmt.Errorf("tile index %d is outside [0,%d)", index, len(f.tiles))
+	}
+	metadata := f.tiles[index]
+	headerBytes := make([]byte, int(metadata.numBlocks)*blockHeaderSize)
+	if len(headerBytes) > 0 {
+		if _, err := f.source.ReadAt(headerBytes, int64(metadata.blockHeaderPointer)); err != nil {
+			return 0, 0, fmt.Errorf("read tile %d block headers: %w", index, err)
+		}
+	}
+	for blockIndex := int32(0); blockIndex < metadata.numBlocks; blockIndex++ {
+		data := headerBytes[int(blockIndex)*blockHeaderSize : (int(blockIndex)+1)*blockHeaderSize]
+		y := int16(binary.LittleEndian.Uint16(data[2:4]))
+		if y < minimum {
+			minimum = y
+		}
+		if bottom := y + 32; bottom > maximum {
+			maximum = bottom
+		}
+	}
+	return minimum, maximum, nil
+}
+
 // DecodeTile loads one tile's block headers and encoded pixel data.
 func (f *File) DecodeTile(index int) (*Tile, error) {
 	tile, err := f.TileMetadata(index)
