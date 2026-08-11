@@ -57,6 +57,30 @@ func TestOpenDoesNotReadBlockPayload(t *testing.T) {
 	}
 }
 
+func TestTileMetadataDoesNotReadBlockPayload(t *testing.T) {
+	data := minimalDT1()
+	tileBytes := data[dt1HeaderSize : dt1HeaderSize+tileHeaderSize]
+	binary.LittleEndian.PutUint32(tileBytes[24:28], 7)
+	binary.LittleEndian.PutUint32(tileBytes[28:32], 11)
+	tileBytes[40] = 1
+	source := &recordingReaderAt{data: data}
+	file, err := Open(source, int64(len(data)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := len(source.ends)
+	tile, err := file.TileMetadata(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tile.Style != 7 || tile.Sequence != 11 || !tile.SubTileFlags[0].BlockWalk || len(tile.Blocks) != 0 {
+		t.Fatalf("unexpected metadata tile: %#v", tile)
+	}
+	if got := len(source.ends); got != before {
+		t.Fatalf("metadata lookup performed %d additional reads", got-before)
+	}
+}
+
 func TestDecodeTileCallsAreIndependent(t *testing.T) {
 	file, err := OpenBytes(minimalDT1())
 	if err != nil {

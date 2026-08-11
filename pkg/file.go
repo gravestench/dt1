@@ -112,31 +112,43 @@ func (f *File) SetPalette(p color.Palette) {
 	f.palette = append(color.Palette(nil), p...)
 }
 
-// DecodeTile loads one tile's block headers and encoded pixel data.
-func (f *File) DecodeTile(index int) (*Tile, error) {
+// TileMetadata returns one tile's placement, rarity, material, and collision
+// fields without reading block headers or encoded pixels. The returned Tile has
+// an empty Blocks slice and is safe for callers that only need a DT1 index.
+func (f *File) TileMetadata(index int) (*Tile, error) {
 	if index < 0 || index >= len(f.tiles) {
 		return nil, fmt.Errorf("tile index %d is outside [0,%d)", index, len(f.tiles))
 	}
 	metadata := f.tiles[index]
-	dt1 := &DT1{palette: append(color.Palette(nil), f.palette...)}
 	tile := &Tile{
-		dt1:                dt1,
-		Direction:          metadata.direction,
-		RoofHeight:         metadata.roofHeight,
-		MaterialFlags:      NewMaterialFlags(metadata.materials),
-		Height:             metadata.height,
-		Width:              metadata.width,
-		Type:               metadata.tileType,
-		Style:              metadata.style,
-		Sequence:           metadata.sequence,
-		RarityFrameIndex:   metadata.rarityFrameIndex,
-		blockHeaderPointer: metadata.blockHeaderPointer,
-		blockHeaderSize:    metadata.blockHeaderSize,
-		Blocks:             make([]*Block, metadata.numBlocks),
+		Direction:        metadata.direction,
+		RoofHeight:       metadata.roofHeight,
+		MaterialFlags:    NewMaterialFlags(metadata.materials),
+		Height:           metadata.height,
+		Width:            metadata.width,
+		Type:             metadata.tileType,
+		Style:            metadata.style,
+		Sequence:         metadata.sequence,
+		RarityFrameIndex: metadata.rarityFrameIndex,
 	}
 	for flagIndex, value := range metadata.subTileFlags {
 		tile.SubTileFlags[flagIndex] = NewSubTileFlags(value)
 	}
+	return tile, nil
+}
+
+// DecodeTile loads one tile's block headers and encoded pixel data.
+func (f *File) DecodeTile(index int) (*Tile, error) {
+	tile, err := f.TileMetadata(index)
+	if err != nil {
+		return nil, err
+	}
+	metadata := f.tiles[index]
+	dt1 := &DT1{palette: append(color.Palette(nil), f.palette...)}
+	tile.dt1 = dt1
+	tile.blockHeaderPointer = metadata.blockHeaderPointer
+	tile.blockHeaderSize = metadata.blockHeaderSize
+	tile.Blocks = make([]*Block, metadata.numBlocks)
 
 	headerBytes := make([]byte, int(metadata.numBlocks)*blockHeaderSize)
 	if len(headerBytes) > 0 {
