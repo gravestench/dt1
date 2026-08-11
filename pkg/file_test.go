@@ -81,6 +81,32 @@ func TestTileMetadataDoesNotReadBlockPayload(t *testing.T) {
 	}
 }
 
+func TestTileBlockYBoundsReadsHeadersWithoutPixelPayload(t *testing.T) {
+	data := minimalDT1()
+	tileBytes := data[dt1HeaderSize : dt1HeaderSize+tileHeaderSize]
+	binary.LittleEndian.PutUint32(tileBytes[80:84], 1)
+	headerOffset := dt1HeaderSize + tileHeaderSize
+	negativeSixteen := int16(-16)
+	binary.LittleEndian.PutUint16(data[headerOffset+2:headerOffset+4], uint16(negativeSixteen))
+	source := &recordingReaderAt{data: data}
+	file, err := Open(source, int64(len(data)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	minimum, maximum, err := file.TileBlockYBounds(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if minimum != -16 || maximum != 16 {
+		t.Fatalf("y bounds = %d..%d", minimum, maximum)
+	}
+	for _, end := range source.ends {
+		if end > int64(headerOffset+blockHeaderSize) {
+			t.Fatalf("bounds lookup read encoded pixel payload through byte %d", end)
+		}
+	}
+}
+
 func TestDecodeTileCallsAreIndependent(t *testing.T) {
 	file, err := OpenBytes(minimalDT1())
 	if err != nil {
