@@ -2,10 +2,59 @@ package pkg
 
 import (
 	"encoding/binary"
+	"errors"
 	"io"
 	"sync"
 	"testing"
 )
+
+func signature(version, subVersion uint32) []byte {
+	data := make([]byte, headerSignatureSize)
+	binary.LittleEndian.PutUint32(data[0:4], version)
+	binary.LittleEndian.PutUint32(data[4:8], subVersion)
+	return data
+}
+
+func TestProbeClassifiesObservedLayouts(t *testing.T) {
+	t.Parallel()
+
+	for _, test := range []struct {
+		version, subVersion uint32
+		want                Layout
+	}{
+		{7, 6, LayoutModern},
+		{4, 1, LayoutPreliminary},
+		{8, 0, LayoutUnknown},
+	} {
+		header, err := ProbeBytes(signature(test.version, test.subVersion))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if header.Version != test.version || header.SubVersion != test.subVersion || header.Layout != test.want {
+			t.Fatalf("ProbeBytes(%d.%d) = %#v, want layout %q", test.version, test.subVersion, header, test.want)
+		}
+	}
+}
+
+func TestOpenRejectsPreliminaryLayoutWithoutModernOffsetReads(t *testing.T) {
+	t.Parallel()
+
+	data := signature(4, 1)
+	source := &recordingReaderAt{data: data}
+	_, err := Open(source, int64(len(data)))
+	var unsupported *UnsupportedLayoutError
+	if !errors.As(err, &unsupported) {
+		t.Fatalf("Open error = %v, want UnsupportedLayoutError", err)
+	}
+	if unsupported.Header.Layout != LayoutPreliminary {
+		t.Fatalf("unsupported header = %#v", unsupported.Header)
+	}
+	for _, end := range source.ends {
+		if end > headerSignatureSize {
+			t.Fatalf("Open read through byte %d for an unsupported layout", end)
+		}
+	}
+}
 
 type recordingReaderAt struct {
 	data []byte
