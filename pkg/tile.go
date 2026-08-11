@@ -2,6 +2,7 @@ package pkg
 
 import (
 	"errors"
+	"fmt"
 	"image"
 	"image/color"
 	"image/draw"
@@ -40,9 +41,20 @@ type Tile struct {
 }
 
 func (t *Tile) Image() image.Image {
-	floorPix, wallPix := t.makePixelBuffer()
+	result, _ := t.ImageE()
+	return result
+}
+
+// ImageE decodes and composites this tile while reporting malformed graphics
+// data instead of allowing an out-of-range source or destination access to
+// panic the process.
+func (t *Tile) ImageE() (image.Image, error) {
+	floorPix, wallPix, err := t.makePixelBuffer()
+	if err != nil {
+		return nil, err
+	}
 	if len(floorPix) == 0 || len(wallPix) == 0 {
-		return nil
+		return nil, nil
 	}
 
 	tw, th := int(t.Width), int(t.Height)
@@ -54,13 +66,22 @@ func (t *Tile) Image() image.Image {
 	imgFloor, imgWall := image.NewRGBA(rect), image.NewRGBA(rect)
 	imgFloor.Pix, imgWall.Pix = floorPix, wallPix
 
-	return compositeImage(imgFloor, imgWall)
+	return compositeImage(imgFloor, imgWall), nil
 }
 
 func (t *Tile) WallImage() image.Image {
-	_, wallPix := t.makePixelBuffer()
+	result, _ := t.WallImageE()
+	return result
+}
+
+// WallImageE decodes only wall pixels with bounds validation.
+func (t *Tile) WallImageE() (image.Image, error) {
+	_, wallPix, err := t.makePixelBuffer()
+	if err != nil {
+		return nil, err
+	}
 	if len(wallPix) == 0 {
-		return nil
+		return nil, nil
 	}
 
 	tw, th := int(t.Width), int(t.Height)
@@ -72,13 +93,22 @@ func (t *Tile) WallImage() image.Image {
 	imgWall := image.NewRGBA(rect)
 	imgWall.Pix = wallPix
 
-	return imgWall
+	return imgWall, nil
 }
 
 func (t *Tile) FloorImage() image.Image {
-	floorPix, _ := t.makePixelBuffer()
+	result, _ := t.FloorImageE()
+	return result
+}
+
+// FloorImageE decodes only floor pixels with bounds validation.
+func (t *Tile) FloorImageE() (image.Image, error) {
+	floorPix, _, err := t.makePixelBuffer()
+	if err != nil {
+		return nil, err
+	}
 	if len(floorPix) == 0 {
-		return nil
+		return nil, nil
 	}
 
 	tw, th := int(t.Width), int(t.Height)
@@ -90,7 +120,7 @@ func (t *Tile) FloorImage() image.Image {
 	imgFloor := image.NewRGBA(rect)
 	imgFloor.Pix = floorPix
 
-	return imgFloor
+	return imgFloor, nil
 }
 
 // Composite creates a new image by drawing src on top of dst.
@@ -128,7 +158,7 @@ func bytesToImage(width, height int, data []byte) (*image.RGBA, error) {
 	return img, nil
 }
 
-func (t *Tile) makePixelBuffer() (floorBuf, wallBuf []byte) {
+func (t *Tile) makePixelBuffer() (floorBuf, wallBuf []byte, err error) {
 	const (
 		rOff = iota // rg,b offsets
 		gOff
@@ -140,6 +170,9 @@ func (t *Tile) makePixelBuffer() (floorBuf, wallBuf []byte) {
 	tw, th := int(t.Width), int(t.Height)
 	if th < 0 {
 		th *= -1
+	}
+	if tw <= 0 || th <= 0 || tw > int(^uint(0)>>1)/th {
+		return nil, nil, fmt.Errorf("dt1: invalid tile dimensions %dx%d", t.Width, t.Height)
 	}
 
 	var tileYMinimum int32
@@ -153,7 +186,9 @@ func (t *Tile) makePixelBuffer() (floorBuf, wallBuf []byte) {
 	floor := make([]byte, tw*th) // indices into palette
 	wall := make([]byte, tw*th)  // indices into palette
 
-	decodeTileGfxData(t.Blocks, &floor, &wall, tileYOffset, t.Width)
+	if err := decodeTileGfxData(t.Blocks, &floor, &wall, tileYOffset, t.Width); err != nil {
+		return nil, nil, err
+	}
 
 	floorBuf = make([]byte, tw*th*bpp)
 	wallBuf = make([]byte, tw*th*bpp)
@@ -168,6 +203,9 @@ func (t *Tile) makePixelBuffer() (floorBuf, wallBuf []byte) {
 
 		// the faux rgb color data here is just to make it look more interesting
 		if t.dt1.palette != nil {
+			if int(floorVal) >= len(t.dt1.palette) || int(wallVal) >= len(t.dt1.palette) {
+				return nil, nil, fmt.Errorf("dt1: palette has %d colors for index %d/%d", len(t.dt1.palette), floorVal, wallVal)
+			}
 			col := t.dt1.palette[floorVal]
 			r32, g32, b32, _ := col.RGBA()
 			r, g, b = byte(r32), byte(g32), byte(b32)
@@ -212,19 +250,24 @@ func (t *Tile) makePixelBuffer() (floorBuf, wallBuf []byte) {
 		wallBuf[aPos] = alpha
 	}
 
-	return floorBuf, wallBuf
+	return floorBuf, wallBuf, nil
 }
 
 // we want to render the isometric (floor) and rle (wall) pixel buffers separately
-func decodeTileGfxData(blocks []*Block, floorPixBuf, wallPixBuf *[]byte, tileYOffset, tileWidth int32) {
+func decodeTileGfxData(blocks []*Block, floorPixBuf, wallPixBuf *[]byte, tileYOffset, tileWidth int32) error {
 	for i := range blocks {
 		switch blocks[i].Format() {
 		case BlockFormatIsometric:
-			DecodeTileGfxData([]*Block{blocks[i]}, floorPixBuf, tileYOffset, tileWidth)
+			if err := DecodeTileGfxDataE([]*Block{blocks[i]}, floorPixBuf, tileYOffset, tileWidth); err != nil {
+				return fmt.Errorf("dt1: block %d: %w", i, err)
+			}
 		case BlockFormatRLE:
-			DecodeTileGfxData([]*Block{blocks[i]}, wallPixBuf, tileYOffset, tileWidth)
+			if err := DecodeTileGfxDataE([]*Block{blocks[i]}, wallPixBuf, tileYOffset, tileWidth); err != nil {
+				return fmt.Errorf("dt1: block %d: %w", i, err)
+			}
 		}
 	}
+	return nil
 }
 
 const (
@@ -233,8 +276,23 @@ const (
 
 // DecodeTileGfxData decodes tile graphics data for a slice of dt1 blocks
 func DecodeTileGfxData(blocks []*Block, pixels *[]byte, tileYOffset, tileWidth int32) {
+	_ = DecodeTileGfxDataE(blocks, pixels, tileYOffset, tileWidth)
+}
+
+// DecodeTileGfxDataE decodes tile blocks and rejects truncated streams or
+// coordinates outside the caller-provided pixel surface.
+func DecodeTileGfxDataE(blocks []*Block, pixels *[]byte, tileYOffset, tileWidth int32) error {
+	if pixels == nil || tileWidth <= 0 {
+		return errors.New("invalid destination pixel surface")
+	}
 	for _, block := range blocks {
+		if block == nil {
+			return errors.New("nil graphics block")
+		}
 		if block.Format() == BlockFormatIsometric {
+			if len(block.EncodedData) < blockDataLength {
+				return fmt.Errorf("truncated isometric data: got %d bytes, need %d", len(block.EncodedData), blockDataLength)
+			}
 			// 3D isometric decoding
 			xjump := []int32{14, 12, 10, 8, 6, 4, 2, 0, 2, 4, 6, 8, 10, 12, 14}
 			nbpix := []int32{4, 8, 12, 16, 20, 24, 28, 32, 28, 24, 20, 16, 12, 8, 4}
@@ -252,6 +310,9 @@ func DecodeTileGfxData(blocks []*Block, pixels *[]byte, tileYOffset, tileWidth i
 
 				for n > 0 {
 					offset := ((blockY + y + tileYOffset) * tileWidth) + (blockX + x)
+					if offset < 0 || int(offset) >= len(*pixels) {
+						return fmt.Errorf("isometric destination offset %d outside %d pixels", offset, len(*pixels))
+					}
 					(*pixels)[offset] = block.EncodedData[idx]
 					x++
 					n--
@@ -269,8 +330,14 @@ func DecodeTileGfxData(blocks []*Block, pixels *[]byte, tileYOffset, tileWidth i
 		y := int32(0)
 		idx := 0
 		length := block.Length
+		if length < 0 || int(length) > len(block.EncodedData) {
+			return fmt.Errorf("invalid RLE length %d for %d encoded bytes", length, len(block.EncodedData))
+		}
 
 		for length > 0 {
+			if length < 2 || idx+2 > len(block.EncodedData) {
+				return errors.New("truncated RLE command")
+			}
 			b1 := block.EncodedData[idx]
 			b2 := block.EncodedData[idx+1]
 			idx += 2
@@ -284,10 +351,16 @@ func DecodeTileGfxData(blocks []*Block, pixels *[]byte, tileYOffset, tileWidth i
 			}
 
 			x += int32(b1)
+			if int32(b2) > length || idx+int(b2) > len(block.EncodedData) {
+				return fmt.Errorf("truncated RLE run of %d pixels", b2)
+			}
 			length -= int32(b2)
 
 			for b2 > 0 {
 				offset := ((blockY + y + tileYOffset) * tileWidth) + (blockX + x)
+				if offset < 0 || int(offset) >= len(*pixels) {
+					return fmt.Errorf("RLE destination offset %d outside %d pixels", offset, len(*pixels))
+				}
 				(*pixels)[offset] = block.EncodedData[idx]
 				idx++
 				x++
@@ -295,6 +368,7 @@ func DecodeTileGfxData(blocks []*Block, pixels *[]byte, tileYOffset, tileWidth i
 			}
 		}
 	}
+	return nil
 }
 
 // ImgIndexToRGBA converts the given indices byte slice and palette into
