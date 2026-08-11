@@ -45,15 +45,19 @@ func Open(source io.ReaderAt, size int64) (*File, error) {
 	if source == nil {
 		return nil, fmt.Errorf("DT1 source is nil")
 	}
+	headerInfo, err := Probe(source, size)
+	if err != nil {
+		return nil, err
+	}
+	if headerInfo.Layout != LayoutModern {
+		return nil, &UnsupportedLayoutError{Header: headerInfo}
+	}
 	if size < dt1HeaderSize {
 		return nil, fmt.Errorf("DT1 data is truncated: got %d bytes, need at least %d", size, dt1HeaderSize)
 	}
 	header := make([]byte, dt1HeaderSize)
 	if _, err := source.ReadAt(header, 0); err != nil {
 		return nil, fmt.Errorf("read DT1 header: %w", err)
-	}
-	if binary.LittleEndian.Uint32(header[0:4]) != 7 || binary.LittleEndian.Uint32(header[4:8]) != 6 {
-		return nil, fmt.Errorf("expected DT1 version 7.6")
 	}
 	numTiles := int32(binary.LittleEndian.Uint32(header[268:272]))
 	tileDataStart := int64(int32(binary.LittleEndian.Uint32(header[272:276])))

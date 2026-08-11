@@ -17,6 +17,11 @@ which are used in Diablo 2 for representing tilesets.
 This package allows you to read and decode DT1 files efficiently, providing
 access to individual tiles and their properties.
 
+The decoder supports the production `7.6` layout. `Probe` classifies the two
+leading words without decoding the body. Observed `4.1` files use a structurally
+different preliminary layout; they are reported explicitly and are never read
+with modern offsets.
+
 ## Getting Started
 
 ### Prerequisites
